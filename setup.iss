@@ -1,6 +1,6 @@
 ﻿
 #define MyAppName "HOTS Uninstaller"
-#define MyAppVersion "1.1"
+#define MyAppVersion "1.2"
 #define MyAppPublisher "Darsono"
 #define MyAppExeName "HOTS Uninstaller.exe"
 #expr EmitLanguagesSection

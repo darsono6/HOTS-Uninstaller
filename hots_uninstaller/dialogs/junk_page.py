@@ -1,11 +1,11 @@
 import os
-import subprocess
+import time
 import webbrowser
 from urllib.parse import quote
 
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QGridLayout, QWidget, QLabel, QScrollArea, QFrame,
-    QListView, QAbstractItemView, QStyledItemDelegate,
+    QListView, QAbstractItemView, QSizePolicy, QStyledItemDelegate,
 )
 from PySide6.QtCore import (
     QAbstractListModel, QModelIndex, QObject, QPointF, QRect, QSize,
@@ -534,16 +534,19 @@ def _details_tooltip(item: "cj.JunkItem") -> str:
 
 
 class JunkPage(HOTSPage):
+    stats_changed = Signal()
     def __init__(self, parent=None):
         super().__init__("junkInterface", FIF.BROOM if hasattr(FIF, "BROOM") else FIF.DELETE,
                           T("junk_title"), parent)
         self._items: list = []
+        self._scanned = False
         self._category_checks: dict = {}
         self._settings_open = False
         self._collapsed: dict = {}
         self._last_delete_recycle = False
         self._last_delete_had_restore_points = False
         self._last_delete_only_restore_points = False
+        self._last_delete_selected: list = []
         self._build()
 
     def _card_style(self) -> str:
@@ -780,13 +783,13 @@ class JunkPage(HOTSPage):
 
         self.status_label = QLabel(T("junk_scan_first_msg"))
         self.status_label.setStyleSheet(f"color: {DARK['fg2']}; font-size: 8pt; background: transparent; border: none;")
-        lay.addWidget(self.status_label)
-
-        lay.addStretch()
+        self.status_label.setWordWrap(True)
+        lay.addWidget(self.status_label, 1)
 
         self.found_label = QLabel("")
         self.found_label.setStyleSheet(f"color: {DARK['accent']}; font-size: 8pt; background: transparent; border: none;")
-        lay.addWidget(self.found_label)
+        self.found_label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        lay.addWidget(self.found_label, 0, Qt.AlignVCenter)
 
         return frame
 
@@ -832,6 +835,10 @@ class JunkPage(HOTSPage):
         for w in (self._summary_bar, self.view, self._bottom_bar):
             w.setVisible(not opened)
 
+    def scan_if_needed(self):
+        if not self._scanned and not self.is_busy():
+            self._scan_async()
+
     def _selected_categories(self) -> list:
         return [key for key, cb in self._category_checks.items() if cb.isChecked()]
 
@@ -845,6 +852,7 @@ class JunkPage(HOTSPage):
             return
 
         self.begin_busy()
+        self.stats_changed.emit()
         self.model.clear()
         self.view.show_empty(False)
         self.status_label.setText(T("junk_scanning_msg"))
@@ -866,19 +874,27 @@ class JunkPage(HOTSPage):
 
         start_bg_thread(worker)
 
-    def _on_scanned(self, items: list):
-        self.end_busy()
-        if is_shutting_down():
-            return
+    def _show_items(self, items: list, is_checked_fn):
         self._items = items
         self._delete_btn.setEnabled(bool(items))
-
-        self._collapsed = {}
-        self.model.set_items(items, cj.is_checked_by_default, self._collapsed)
+        self.model.set_items(items, is_checked_fn, self._collapsed)
         self.view.show_empty(not items)
 
         total_found = sum(i.size_bytes for i in items)
         self.found_label.setText(T("junk_found_summary", count=len(items), size=_fmt_size(total_found)))
+        if not cj.get_failed_category_count():
+            fresh = load_settings()
+            fresh["junk_last_scan"] = {"count": len(items), "bytes": total_found, "ts": int(time.time())}
+            save_settings(fresh)
+        self.stats_changed.emit()
+
+    def _on_scanned(self, items: list):
+        self.end_busy()
+        if is_shutting_down():
+            return
+        self._scanned = True
+        self._collapsed = {}
+        self._show_items(items, cj.is_checked_by_default)
 
         parts = []
         failed = cj.get_failed_category_count()
@@ -912,6 +928,9 @@ class JunkPage(HOTSPage):
 
     def _show_help_popup(self, item, global_pos):
         return show_fluent_popup_at(global_pos, _details_tooltip(item), width=420)
+
+    def stats(self):
+        return {"scanning": self.is_busy()}
 
     def refresh_content(self):
         pass
@@ -963,9 +982,10 @@ class JunkPage(HOTSPage):
         self._last_delete_recycle = recycle
         self._last_delete_had_restore_points = any(i.category_key == "restore_points" for i in selected)
         self._last_delete_only_restore_points = all(i.category_key == "restore_points" for i in selected)
+        self._last_delete_selected = selected
         total_size = sum(max(0, int(i.size_bytes or 0)) for i in selected)
         msg = T("junk_confirm_recycle_msg" if recycle else "junk_confirm_msg",
-                count=len(selected), size=_fmt_size(total_size))
+                count=len(selected), size=_fmt_size(total_size).replace(" ", "\u00a0"))
         extra_notes = [T("junk_confirm_auto_note")]
         if any(i.kind == "special_recycle_bin" for i in selected):
             extra_notes.append(T("junk_confirm_recycle_note"))
@@ -1020,13 +1040,21 @@ class JunkPage(HOTSPage):
         if is_shutting_down():
             return
 
+        selected = self._last_delete_selected
+        failed = {e.split(": ", 1)[0] for e in errors}
+        if failed - {i.path for i in selected}:
+            failed = {i.path for i in selected}
+        failed_items = [i for i in selected if i.path in failed]
+
         if ok_count or errors:
             notes = []
             if errors:
                 if self._last_delete_had_restore_points and self._last_delete_only_restore_points:
                     notes.append(T("junk_errors_restore_points_msg", count=len(errors)))
                 else:
-                    errors_key = "junk_errors_recycle_msg" if self._last_delete_recycle else "junk_errors_msg"
+                    recycle_only = (self._last_delete_recycle and bool(failed_items)
+                                    and all(cj.goes_to_recycle(i) for i in failed_items))
+                    errors_key = "junk_errors_recycle_msg" if recycle_only else "junk_errors_msg"
                     notes.append(T(errors_key, count=len(errors)))
             if self._last_delete_had_restore_points:
                 notes.append(T("junk_note_restore_points_size_unknown"))
@@ -1053,7 +1081,14 @@ class JunkPage(HOTSPage):
                 note=note,
             ).exec()
 
-        self._scan_async()
+        removed = {id(i) for i in selected if i.path not in failed}
+        remaining = [i for i in self._items if id(i) not in removed]
+        checked = {id(self._items[k]) for k in self.model.checked_indices()}
+        self._last_delete_selected = []
+        self.status_label.setText("")
+        self._show_items(remaining, lambda i: id(i) in checked)
+        self._update_total_label()
+        self._update_select_toggle()
 
     def _show_context_menu(self, item_idx, global_pos):
         item = self._items[item_idx] if item_idx is not None else None

@@ -1468,13 +1468,14 @@ def attach_text_edit_context_menu(text_edit):
 
 class HOTSRadio(QRadioButton):
     def __init__(self, text: str = "", parent: Optional[QWidget] = None, font_pt: float = 10,
-                 spacing: int = 12, pad_v: int = 2, accent: Optional[QColor] = None):
+                 spacing: int = 12, pad_v: int = 2, accent: Optional[QColor] = None,
+                 color: Optional[str] = None):
         super().__init__(text, parent)
         self._accent = accent
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
         self.setStyleSheet(
-            f"QRadioButton {{ color: {DARK['fg']}; background: transparent; spacing: {spacing}px; "
+            f"QRadioButton {{ color: {color or DARK['fg']}; background: transparent; spacing: {spacing}px; "
             f"font-size: {font_pt}pt; padding: {pad_v}px 0px; outline: none; border: none; }}\n"
             "QRadioButton::indicator { width: 16px; height: 16px; background: transparent; border: none; }"
         )

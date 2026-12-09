@@ -9,7 +9,7 @@ from ..constants import DARK, accent_rgba
 from ..widgets_qt import (
     HOTSDialog, HOTSButton, RoundCheckDelegate, scrollbar_fix_qss, attach_fluent_table_tip,
 )
-from ..i18n import T, errors_summary
+from ..i18n import T, T_count, errors_summary
 from ..bg_tasks import start_bg_thread, is_shutting_down
 from .. import core_uninstall as cu
 from .. import core_monitor as cm
@@ -294,7 +294,7 @@ class LeftoverDialog(HOTSDialog):
             confirm_key = "leftover_confirm_ghost_msg"
         else:
             confirm_key = "leftover_confirm_installed_msg" if self._installed else "leftover_confirm_msg"
-        message = T(confirm_key, count=len(selected))
+        message = T_count(confirm_key, len(selected))
         n_user = sum(1 for i in selected if i.user_data)
         n_uncertain = sum(1 for i in selected if i.uncertain and not i.user_data)
         if n_uncertain:

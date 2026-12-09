@@ -1,5 +1,6 @@
 import ctypes
 import fnmatch
+import functools
 import glob
 import json
 import os
@@ -54,6 +55,7 @@ CATEGORIES: list[JunkCategory] = [
     JunkCategory("privacy_history",       "junk_cat_privacy_history", default_on=False, persist=False),
     JunkCategory("thumbnail_cache",       "junk_cat_thumbnail_cache"),
     JunkCategory("shader_cache",          "junk_cat_shader_cache", default_on=False),
+    JunkCategory("dev_caches",            "junk_cat_dev_caches", default_on=False),
     JunkCategory("wer_reports",           "junk_cat_wer_reports"),
     JunkCategory("recent_items",          "junk_cat_recent_items"),
     JunkCategory("prefetch",              "junk_cat_prefetch", default_on=False),
@@ -391,7 +393,7 @@ def _delete_restore_points(seqs: tuple) -> tuple[int, list[str]]:
 
     newest = max(current)
     removed = 0
-    errors: list[str] = []
+    failed: dict = {}
     for seq in seqs:
         if seq == newest or seq not in current:
             continue
@@ -399,8 +401,17 @@ def _delete_restore_points(seqs: tuple) -> tuple[int, list[str]]:
         if code == _ERROR_SUCCESS:
             removed += 1
         else:
-            errors.append(f"SequenceNumber {seq}: 0x{code & 0xFFFFFFFF:X}")
-    return removed, errors
+            failed[seq] = f"SequenceNumber {seq}: 0x{code & 0xFFFFFFFF:X}"
+
+    if failed:
+        ok, out = _run_powershell(_PS_CURRENT_RESTORE_POINT_SEQUENCES_CMD, timeout=20)
+        still = _parse_restore_point_sequences(out) if ok and out else None
+        if still is not None:
+            gone = [seq for seq in failed if seq not in still]
+            removed += len(gone)
+            for seq in gone:
+                del failed[seq]
+    return removed, list(failed.values())
 
 
 def _registry_crash_dump_folders() -> list:
@@ -513,6 +524,11 @@ _STRAY_EXCLUDE_FRAGMENTS = (
     "/microsoft/office/data/",
     "/microsoft publisher/pagewiz/",
     "/application data/microsoft/",
+    "/microsoft/credentials/",
+    "/microsoft/vault/",
+    "/microsoft/protect/",
+    "/microsoft/crypto/",
+    "/microsoft/systemcertificates/",
 )
 
 
@@ -594,13 +610,14 @@ _CHROMIUM_CACHE_NAMES = ("Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGr
 def _chromium_profile_dirs(user_data_dir: str) -> list[str]:
     profiles = [user_data_dir]
     try:
-        for d in os.listdir(user_data_dir):
-            full = os.path.join(user_data_dir, d)
-            if not os.path.isdir(full) or _is_link_or_junction(full):
-                continue
-            if (d in ("Default", "Guest Profile") or d.startswith("Profile ")
-                    or os.path.isfile(os.path.join(full, "Preferences"))):
-                profiles.append(full)
+        with os.scandir(user_data_dir) as it:
+            for entry in it:
+                d, full = entry.name, entry.path
+                if not entry.is_dir() or _is_link_or_junction(full):
+                    continue
+                if (d in ("Default", "Guest Profile") or d.startswith("Profile ")
+                        or os.path.isfile(os.path.join(full, "Preferences"))):
+                    profiles.append(full)
     except Exception:
         pass
     return profiles
@@ -1077,6 +1094,47 @@ def _scan_shader_cache() -> list[JunkItem]:
     return items
 
 
+def _pnpm_store_has_global_links(store: str) -> bool:
+    try:
+        names = os.listdir(store)
+    except OSError:
+        return False
+    return os.path.isdir(os.path.join(store, "links")) or any(
+        os.path.isdir(os.path.join(store, name, "links")) for name in names)
+
+
+def _scan_dev_caches() -> list[JunkItem]:
+    local = os.environ.get("LOCALAPPDATA")
+    roaming = os.environ.get("APPDATA")
+    home = os.environ.get("USERPROFILE")
+    candidates = []
+    if local:
+        candidates += [
+            os.path.join(local, "npm-cache"),
+            os.path.join(local, "pip", "Cache"),
+            os.path.join(local, "Yarn", "Cache"),
+            os.path.join(local, "pnpm", "store"),
+            os.path.join(local, "pnpm-cache"),
+            os.path.join(local, "NuGet", "v3-cache"),
+            os.path.join(local, "NuGet", "plugins-cache"),
+            os.path.join(local, "go-build"),
+            os.path.join(local, "uv", "cache"),
+        ]
+    if roaming:
+        candidates.append(os.path.join(roaming, "npm-cache"))
+    if home:
+        candidates.append(os.path.join(home, ".bun", "install", "cache"))
+    items: list[JunkItem] = []
+    pnpm_store = os.path.join(local, "pnpm", "store") if local else None
+    for folder in candidates:
+        if not os.path.isdir(folder) or _is_link_or_junction(folder):
+            continue
+        if folder == pnpm_store and _pnpm_store_has_global_links(folder):
+            continue
+        items.append(JunkItem("dev_caches", "folder", folder, _dir_size_bytes(folder)))
+    return items
+
+
 _TEMP_OLD_SECONDS = 30 * 24 * 3600
 _ACTIVITY_SCAN_MAX_ENTRIES = 100_000
 _TEMP_OLD_SKIP_NAMES = frozenset({"low"})
@@ -1152,6 +1210,7 @@ _SCANNERS = {
     "privacy_history": _scan_browser_history,
     "thumbnail_cache": _scan_thumbnail_cache,
     "shader_cache": _scan_shader_cache,
+    "dev_caches": _scan_dev_caches,
     "wer_reports": _scan_wer_reports,
     "recent_items": _scan_recent_items,
     "prefetch": _scan_prefetch,
@@ -1333,11 +1392,16 @@ _FOF_WANTNUKEWARNING = 0x4000
 _MAX_RECYCLE_PATH = 259
 
 REGENERABLE_CACHE_CATEGORIES = ("thumbnail_cache", "shader_cache", "prefetch", "wer_reports",
-                                "windows_update", "delivery_optimization", "app_cache")
+                                "windows_update", "delivery_optimization", "app_cache", "dev_caches")
 
 _ALWAYS_PERMANENT_CATEGORIES = ("windows_old", "privacy_history") + REGENERABLE_CACHE_CATEGORIES
 
 
+def goes_to_recycle(item: "JunkItem") -> bool:
+    return item.kind in ("file", "folder") and item.category_key not in _ALWAYS_PERMANENT_CATEGORIES
+
+
+@functools.lru_cache(maxsize=None)
 def _make_shfileop_struct():
     from ctypes import wintypes
 
@@ -1372,7 +1436,7 @@ def _send_to_recycle_bin(path: str) -> tuple[bool, str]:
         op.pTo = None
         op.fFlags = (_FOF_ALLOWUNDO | _FOF_SILENT | _FOF_NOCONFIRMATION
                      | _FOF_NOERRORUI | _FOF_WANTNUKEWARNING)
-        fn = ctypes.windll.shell32.SHFileOperationW
+        fn = ctypes.WinDLL("shell32").SHFileOperationW
         fn.argtypes = [ctypes.POINTER(struct_type)]
         fn.restype = ctypes.c_int
         result = fn(ctypes.byref(op))
@@ -1387,7 +1451,7 @@ def _send_to_recycle_bin(path: str) -> tuple[bool, str]:
 
 def delete_junk_items(items: list[JunkItem], mode: str = DELETE_PERMANENT) -> tuple[int, int, list[str], int]:
     if mode not in (DELETE_PERMANENT, DELETE_RECYCLE):
-        raise ValueError(f"nieznany tryb usuwania: {mode!r}")
+        raise ValueError(f"unknown delete mode: {mode!r}")
     ok_count = 0
     freed_bytes = 0
     recycled_bytes = 0
@@ -1415,7 +1479,7 @@ def delete_junk_items(items: list[JunkItem], mode: str = DELETE_PERMANENT) -> tu
                 if item.kind == "special_recycle_bin":
                     ok, err = _empty_recycle_bin(item.drives)
                     if ok:
-                        ok_count += item.item_count or 1
+                        ok_count += 1
                         freed_bytes += item.size_bytes
                     else:
                         errors.append(f"{item.path}: {err}")
@@ -1423,14 +1487,13 @@ def delete_junk_items(items: list[JunkItem], mode: str = DELETE_PERMANENT) -> tu
 
                 if item.kind == "special_restore_points":
                     removed, errs = _delete_restore_points(item.restore_point_seqs)
-                    ok_count += removed
                     if removed > 0:
+                        ok_count += 1
                         freed_bytes += item.size_bytes
                     errors.extend(f"{item.path}: {e}" for e in errs)
                     continue
 
-                if (mode == DELETE_RECYCLE and item.kind in ("file", "folder")
-                        and item.category_key not in _ALWAYS_PERMANENT_CATEGORIES):
+                if mode == DELETE_RECYCLE and goes_to_recycle(item):
                     if not os.path.lexists(item.path):
                         continue
                     moved, err = _send_to_recycle_bin(item.path)
@@ -1466,18 +1529,21 @@ def delete_junk_items(items: list[JunkItem], mode: str = DELETE_PERMANENT) -> tu
 
                         shutil.rmtree(item.path, onerror=_on_rm_error)
                         if rm_errors:
-                            still_exists = os.path.isdir(item.path)
-                            remaining = _dir_size_bytes(item.path) if still_exists else 0
+                            if not os.path.isdir(item.path):
+                                freed_bytes += item.size_bytes
+                                ok_count += 1
+                                continue
+                            remaining = _dir_size_bytes(item.path)
                             recovered = max(item.size_bytes - remaining, 0)
                             freed_bytes += recovered
+                            item.size_bytes = remaining
 
                             failed_files = sum(
                                 1 for func, _p, _e in rm_errors
                                 if func in (os.remove, os.unlink)
                             ) or len(rm_errors)
 
-                            if not still_exists or recovered > 0:
-                                ok_count += 1
+                            if recovered > 0:
                                 errors.append(
                                     f"{item.path}: " + T("junk_err_partial", count=failed_files)
                                 )

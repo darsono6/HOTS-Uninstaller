@@ -2,7 +2,10 @@ import json
 import os
 import re
 import subprocess
+import threading
+import time
 import winreg
+from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -87,6 +90,9 @@ _PS_APPX_INSTALL_LOCATIONS_CMD = (
 )
 
 
+_PS_SLOTS = threading.BoundedSemaphore(max(2, min(4, (os.cpu_count() or 4) // 2)))
+
+
 def _run_powershell(command: str, timeout: int = 30) -> tuple[bool, str]:
     # Force UTF-8: a code-page mismatch raised UnicodeDecodeError in the reader thread, outside the try/except.
     wrapped = (
@@ -94,11 +100,12 @@ def _run_powershell(command: str, timeout: int = 30) -> tuple[bool, str]:
         + command
     )
     try:
-        result = subprocess.run(
-            [system_exe("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", wrapped],
-            capture_output=True, timeout=timeout,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
+        with _PS_SLOTS:
+            result = subprocess.run(
+                [system_exe("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", wrapped],
+                capture_output=True, timeout=timeout,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
         stdout = result.stdout.decode("utf-8", errors="replace")
         stderr = result.stderr.decode("utf-8", errors="replace")
         if result.returncode != 0:
@@ -326,15 +333,29 @@ def _resolve_manifest_property(loc: str, package_full_name: str, tag: str) -> st
         return ""
 
 
+_START_APPS_TTL = 30.0
+_start_apps_lock = threading.Lock()
+_start_apps_cache: tuple = (0.0, {})
+
+
 def get_start_apps_friendly_names() -> dict:
-    ok, out = _run_powershell(_PS_STARTAPPS_CMD, timeout=10)
-    if not ok or not out:
-        return {}
-    try:
-        fmap = json.loads(out)
-    except Exception:
-        return {}
-    return {k: v for k, v in fmap.items() if isinstance(v, str)} if isinstance(fmap, dict) else {}
+    global _start_apps_cache
+    with _start_apps_lock:
+        stamp, cached = _start_apps_cache
+        if cached and time.monotonic() - stamp < _START_APPS_TTL:
+            return dict(cached)
+        result: dict = {}
+        ok, out = _run_powershell(_PS_STARTAPPS_CMD, timeout=10)
+        if ok and out:
+            try:
+                fmap = json.loads(out)
+            except Exception:
+                fmap = None
+            if isinstance(fmap, dict):
+                result = {k: v for k, v in fmap.items() if isinstance(v, str)}
+        if result:
+            _start_apps_cache = (time.monotonic(), result)
+        return dict(result)
 
 
 def get_appx_install_locations() -> Optional[dict]:
@@ -383,6 +404,9 @@ def _appx_install_date(pfn: str, loc: str) -> Optional[date]:
 
 def list_appx_apps(all_users: bool = False) -> list[AppxApp]:
     cmd = _PS_LIST_CMD_ALL_USERS if all_users else _PS_LIST_CMD
+    pool = ThreadPoolExecutor(max_workers=1)
+    names_future = pool.submit(get_start_apps_friendly_names)
+    pool.shutdown(wait=False)
     ok, out = _run_powershell(cmd, timeout=25)
     if not ok or not out:
         return []
@@ -393,7 +417,7 @@ def list_appx_apps(all_users: bool = False) -> list[AppxApp]:
     if isinstance(data, dict):
         data = [data]
 
-    friendly_names = get_start_apps_friendly_names()
+    friendly_names = names_future.result()
 
     apps = []
 

@@ -1,7 +1,6 @@
 import os
 import webbrowser
 from datetime import date
-import subprocess
 from urllib.parse import quote
 
 from PySide6.QtWidgets import (
@@ -15,7 +14,7 @@ from PySide6.QtGui import QIcon, QColor, QPainter, QFontMetrics, QFont
 
 from ..icons import FIF
 from ..ui_parts import SearchLineEdit
-from ..constants import DARK, css_color, load_settings, save_settings
+from ..constants import DARK, css_color, load_hidden, load_settings, save_hidden, save_settings
 from ..i18n import T
 from ..proc_utils import popen_no_busy_cursor
 from ..widgets_qt import (
@@ -405,12 +404,16 @@ class _AppxListView(HoverHelpViewMixin, QListView):
 
 
 class AppxPage(HOTSPage):
+    stats_changed = Signal()
+    _stats_ready = False
     def __init__(self, parent=None):
         super().__init__("appxInterface", FIF.STORE_MICROSOFT, T("appx_title"), parent)
         self._all_apps: list = []
         self._filter_text = ""
         self._show_system = False
         self._show_other_users = False
+        self._show_hidden = False
+        self._hidden = load_hidden("hidden_appx")
         self._search_debounce = QTimer(self)
         self._search_debounce.setSingleShot(True)
         self._search_debounce.setInterval(150)
@@ -490,6 +493,12 @@ class AppxPage(HOTSPage):
         attach_fluent_tip(self._show_other_users_btn, T("opt_show_other_users"))
         lay.addWidget(self._show_other_users_btn, 0, Qt.AlignTop)
 
+        self._show_hidden_btn = HOTSButton(FIF.HIDE, DARK["accent"], "")
+        self._show_hidden_btn.setFixedWidth(44)
+        self._show_hidden_btn.clicked.connect(self._toggle_show_hidden)
+        attach_fluent_tip(self._show_hidden_btn, T("opt_show_hidden"))
+        lay.addWidget(self._show_hidden_btn, 0, Qt.AlignTop)
+
         return frame
 
     def _build_status_bar(self) -> QWidget:
@@ -546,8 +555,20 @@ class AppxPage(HOTSPage):
         if is_shutting_down():
             return
         self._all_apps = apps
+        stale = self._hidden - {a.package_family_name for a in apps} if apps and self._show_other_users else set()
+        if stale:
+            self._hidden -= stale
+            save_hidden("hidden_appx", self._hidden)
         self._apply_filter()
+        self._stats_ready = True
+        self.stats_changed.emit()
         self._prefetch_icons(apps)
+
+    def stats(self):
+        if not self._stats_ready:
+            return None
+        apps = [a for a in self._all_apps if not a.is_component and a.package_family_name not in self._hidden]
+        return {"total": len(apps), "new": sum(1 for a in apps if _is_new_app(a))}
 
     def _prefetch_icons(self, apps: list):
         shown = [row[1] for row in self.model._rows if row[0] == "app"]
@@ -569,12 +590,28 @@ class AppxPage(HOTSPage):
         self._show_system_btn.set_accent(self._show_system)
         self._apply_filter()
 
+    def _toggle_show_hidden(self):
+        if not self._hidden:
+            return
+        self._show_hidden = not self._show_hidden
+        self._show_hidden_btn.set_accent(self._show_hidden)
+        self._apply_filter()
+
+    def _toggle_hidden(self, app):
+        self._hidden ^= {app.package_family_name}
+        save_hidden("hidden_appx", self._hidden)
+        self._apply_filter()
+        self.stats_changed.emit()
+
     def _toggle_show_other_users(self):
         self._show_other_users = not self._show_other_users
         self._show_other_users_btn.set_accent(self._show_other_users)
         self._load_async()
 
     def _apply_filter(self):
+        if self._show_hidden and not self._hidden:
+            self._show_hidden = False
+            self._show_hidden_btn.set_accent(False)
         apps = self._all_apps
         if not self._show_system:
             apps = [a for a in apps if not a.is_component]
@@ -582,6 +619,8 @@ class AppxPage(HOTSPage):
             apps = [a for a in apps
                     if self._filter_text in a.display_name.lower()
                     or self._filter_text in (a.publisher_display or "").lower()]
+        hidden_apps = [a for a in apps if a.package_family_name in self._hidden]
+        apps = [a for a in apps if a.package_family_name not in self._hidden]
 
         new_apps = sorted((a for a in apps if _is_new_app(a)),
                           key=lambda a: a.install_date, reverse=True)
@@ -605,9 +644,16 @@ class AppxPage(HOTSPage):
             if not collapsed:
                 rows.extend(("app", a) for a in group_apps)
 
+        if self._show_hidden and hidden_apps:
+            collapsed = bool(self._collapsed.get("hidden"))
+            rows.append(("header", "hidden", T("group_hidden"), len(hidden_apps), collapsed))
+            if not collapsed:
+                rows.extend(("app", a) for a in sorted(hidden_apps, key=lambda a: a.display_name.lower()))
+
+        shown = len(apps) + (len(hidden_apps) if self._show_hidden else 0)
         self.model.set_rows(rows)
-        self.view.show_empty(not apps)
-        self._update_status(len(apps))
+        self.view.show_empty(not shown)
+        self._update_status(shown)
 
     def _update_status(self, shown: int):
         total = len(self._all_apps)
@@ -639,12 +685,16 @@ class AppxPage(HOTSPage):
         if app.install_location and os.path.isdir(app.install_location):
             items.append(("📁", DARK["fg2"], T("menu_open_location"), lambda: self._open_location(app)))
         if app.install_location:
-            items.append(("⧉", DARK["fg2"], T("menu_copy_path"), lambda: self._copy_path(app.install_location)))
+            items.append(("📋", DARK["fg2"], T("menu_copy_path"), lambda: self._copy_path(app.install_location)))
         if app.package_family_name:
             items.append(("🛍", DARK["fg2"], T("menu_open_store"), lambda: self._open_store(app)))
         if ca.find_registry_key(app):
             items.append(("🔑", DARK["fg2"], T("menu_open_registry"), lambda: ca.open_registry_key(app)))
         items.append(("🔍", "#60c8ff", T("menu_search_google"), lambda: self._search_google(app)))
+        if app.package_family_name:
+            hidden = app.package_family_name in self._hidden
+            items.append(("👀" if hidden else "🚫", DARK["fg2"], T("menu_unhide" if hidden else "menu_hide"),
+                          lambda: self._toggle_hidden(app)))
 
         self._ctx_menu = HOTSContextMenu(self, items)
         self._ctx_menu.popup(global_pos)

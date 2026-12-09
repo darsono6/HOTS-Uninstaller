@@ -1,3 +1,4 @@
+from .home_page       import HomePage
 from .programs_page   import ProgramsPage
 from .appx_page       import AppxPage
 from .startup_page    import StartupPage
@@ -12,7 +13,7 @@ from .about_page      import AboutPage
 from .options_page    import OptionsPage
 
 __all__ = [
-    "ProgramsPage", "AppxPage", "StartupPage", "JunkPage", "MonitorPage", "BackupsPage", "LeftoverDialog",
+    "HomePage", "ProgramsPage", "AppxPage", "StartupPage", "JunkPage", "MonitorPage", "BackupsPage", "LeftoverDialog",
     "UninstallWizardDialog", "AppxUninstallWizardDialog",
     "SelfUninstallWizardDialog",
     "SupportPage", "AboutPage", "OptionsPage",

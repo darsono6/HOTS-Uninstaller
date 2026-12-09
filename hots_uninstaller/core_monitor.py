@@ -505,11 +505,11 @@ def wait_for_install_completion(
 
     while True:
         if should_abort is not None and should_abort():
-            _log_monitor_info("etap 1: przerwano")
+            _log_monitor_info("stage 1: aborted")
             return
         now = time.monotonic()
         if now - start > max_seconds:
-            _log_monitor_info("etap 1: limit calkowity")
+            _log_monitor_info("stage 1: total time limit")
             return
 
         procs = _list_processes()
@@ -526,8 +526,8 @@ def wait_for_install_completion(
         time.sleep(process_poll_interval)
 
     stub_mode = time.monotonic() - start <= stub_lifetime_seconds
-    _log_monitor_info(f"etap 1: instalator zakonczyl sie po {time.monotonic() - start:.0f}s, "
-                      f"procesow potomnych: {len(descendants)}")
+    _log_monitor_info(f"stage 1: installer exited after {time.monotonic() - start:.0f}s, "
+                      f"child processes: {len(descendants)}")
 
     if stage_cb is not None:
         try:
@@ -547,14 +547,14 @@ def wait_for_install_completion(
     first = True
     while True:
         if should_abort is not None and should_abort():
-            _log_monitor_info("etap 2: przerwano")
+            _log_monitor_info("stage 2: aborted")
             return
         now = time.monotonic()
         if now - start > max_seconds:
-            _log_monitor_info("etap 2: limit calkowity")
+            _log_monitor_info("stage 2: total time limit")
             return
         if now - cap_start > max_activity_wait_seconds:
-            _log_stage2_growth("limit czasu", seen, [])
+            _log_stage2_growth("time limit", seen, [])
             return
 
         if stub_mode and not first and now < child_deadline:
@@ -569,7 +569,7 @@ def wait_for_install_completion(
         try:
             current = compare_snapshot(before, compute_sizes=False, timings=timings, workers=2)
         except Exception as e:
-            _log_monitor_error("etap 2: blad sondy", e)
+            _log_monitor_error("stage 2: probe error", e)
             probe_errors += 1
             if probe_errors >= 3:
                 return
@@ -587,7 +587,7 @@ def wait_for_install_completion(
             related = [k for k in added if _stage2_related(k[1], anchor_tokens)] if anchor_tokens else list(added)
             if related:
                 last_growth = scan_end
-                _log_stage2_growth("przyrost", seen, sorted(related))
+                _log_stage2_growth("growth", seen, sorted(related))
             else:
                 _log_stage2_growth("growth ignored (background)", seen, sorted(added))
         if first:
@@ -598,20 +598,20 @@ def wait_for_install_completion(
                 anchor_tokens = set()
             last_growth = scan_end
             stub_mode = stub_mode and len(seen) <= stub_max_items
-            _log_monitor_info(f"etap 2: pierwszy skan: {len(seen)} wpisow w {scan_end - scan_start:.0f}s "
-                              f"(rejestr {timings.get('reg', 0):.0f}s, dysk {timings.get('fs', 0):.0f}s), "
-                              f"tryb stub: {'tak' if stub_mode else 'nie'}, "
+            _log_monitor_info(f"stage 2: first scan: {len(seen)} entries in {scan_end - scan_start:.0f}s "
+                              f"(registry {timings.get('reg', 0):.0f}s, disk {timings.get('fs', 0):.0f}s), "
+                              f"stub mode: {'yes' if stub_mode else 'no'}, "
                               f"program keywords: {sorted(anchor_tokens) or 'none (any growth counts)'}")
             slow = timings.get("reg_tasks")
             if slow:
-                _log_monitor_info("etap 2: najwolniejsze galezie rejestru: " + "; ".join(
-                    f"{name} {sec:.1f}s/{n} kluczy" for sec, name, n in slow))
+                _log_monitor_info("stage 2: slowest registry branches: " + "; ".join(
+                    f"{name} {sec:.1f}s/{n} keys" for sec, name, n in slow))
         first = False
 
         if scan_end - last_growth >= quiet_seconds:
-            _log_monitor_info(f"etap 2: cisza przez {quiet_seconds:.0f}s, koniec po "
-                              f"{time.monotonic() - stage2_start:.0f}s, skanow: {scans}, "
-                              f"nowych wpisow: {len(seen)}")
+            _log_monitor_info(f"stage 2: quiet for {quiet_seconds:.0f}s, done after "
+                              f"{time.monotonic() - stage2_start:.0f}s, scans: {scans}, "
+                              f"new entries: {len(seen)}")
             return current
         scan_duration = scan_end - scan_start
         _sleep_unless_aborted(
@@ -652,8 +652,8 @@ def _sleep_unless_aborted(seconds: float, should_abort: Optional[Callable[[], bo
 def _log_stage2_growth(reason: str, seen: set, added: list) -> None:
     try:
         sample = "; ".join(f"{k}:{p}" for k, p in added[:5])
-        print(f"[monitor] etap 2 ({reason}): {len(seen)} nowych wpisow"
-              + (f", doszly: {sample}" if sample else ""), file=sys.stderr)
+        print(f"[monitor] stage 2 ({reason}): {len(seen)} new entries"
+              + (f", added: {sample}" if sample else ""), file=sys.stderr)
     except Exception:
         pass
 
@@ -783,6 +783,7 @@ def _scan_fs_full(max_depth: int = _MAX_FS_DEPTH, base_count: int = 0,
                     dirs[:] = []
                     continue
                 depth = r.count(os.sep) - base_depth
+                dirs[:] = [d for d in dirs if not _is_noise_fs_path(os.path.join(r, d))]
                 for d in dirs:
                     result.add(os.path.join(r, d))
                 for f in files:
@@ -1593,7 +1594,7 @@ _UNINSTALL_MARKER = "\\currentversion\\uninstall\\"
 _HINT_STOPWORDS = frozenset({
     "setup", "install", "installer", "installation", "windows", "win", "win32", "win64",
     "x64", "x86", "amd64", "arm64", "stable", "latest", "release", "web", "full",
-    "offline", "msi", "exe", "bit", "update",
+    "offline", "msi", "exe", "bit", "update", "is1",
 })
 
 

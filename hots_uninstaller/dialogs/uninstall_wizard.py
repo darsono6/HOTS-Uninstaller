@@ -19,7 +19,7 @@ from ..widgets_qt import (
     HOTSDialog, HOTSButton, HOTSSwitch, RoundCheckDelegate, scrollbar_fix_qss, attach_fluent_table_tip,
     attach_fluent_tip, colored_svg_icon,
 )
-from ..i18n import T, errors_summary
+from ..i18n import T, T_count, errors_summary
 from ..bg_tasks import start_bg_thread, is_shutting_down
 from ..app_icons import app_icon_large, to_square_pixmap
 from .. import core_uninstall as cu
@@ -801,7 +801,7 @@ class _BaseUninstallWizardDialog(HOTSDialog):
             return
 
         key = "leftover_confirm_installed_msg" if self._is_still_installed() else "leftover_confirm_msg"
-        message = T(key, count=len(selected))
+        message = T_count(key, len(selected))
         n_user = sum(1 for i in selected if i.user_data)
         n_uncertain = sum(1 for i in selected if i.uncertain and not i.user_data)
         if n_uncertain:

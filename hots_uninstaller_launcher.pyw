@@ -431,7 +431,6 @@ def _relaunch_as_admin():
         script = os.path.abspath(__file__)
         target = sys.executable
         params = " ".join([f'"{script}"'] + [f'"{a}"' for a in sys.argv[1:]])
-    print(f"_relaunch_as_admin: target={target!r} params={params!r}", flush=True)
     ctypes.windll.kernel32.SetLastError(0)
     ret = ctypes.windll.shell32.ShellExecuteW(
         None,
@@ -441,8 +440,8 @@ def _relaunch_as_admin():
         None,
         1,
     )
-    last_err = ctypes.windll.kernel32.GetLastError()
-    print(f"_relaunch_as_admin: ShellExecuteW returned {ret} (GetLastError={last_err})", flush=True)
+    if ret <= 32:
+        print(f"_relaunch_as_admin: ShellExecuteW failed (returned {ret}, GetLastError={ctypes.windll.kernel32.GetLastError()})", flush=True)
     return ret > 32
 
 
@@ -468,7 +467,6 @@ try:
             print("Program is already running — switching to existing window.", flush=True)
             sys.exit(0)
         print("Not admin — relaunching with UAC...", flush=True)
-        print(f"sys.executable={sys.executable!r} sys.argv={sys.argv!r} __file__={__file__!r} frozen={getattr(sys, 'frozen', False)} compiled={'__compiled__' in globals()}", flush=True)
         ok = _relaunch_as_admin()
         if ok:
             sys.exit(0)

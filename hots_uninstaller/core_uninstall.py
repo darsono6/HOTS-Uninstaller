@@ -19,7 +19,7 @@ from typing import Callable, Optional
 from .constants import load_settings, save_settings
 from .i18n import T
 from .proc_utils import launch_deelevated, popen_no_busy_cursor, system_exe
-from .resource_utils import get_base_dir
+from .resource_utils import own_dirs
 
 _UNINSTALL_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 _UNINSTALL_SUBKEY_WOW64 = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -458,9 +458,10 @@ def _extract_exe_path(cmd: str) -> str:
 
 
 def _is_own_app(app: InstalledApp) -> bool:
-    own = _norm_path(get_base_dir())
+    own = {_norm_path(d) for d in own_dirs()}
     exe = _extract_exe_path(app.uninstall_string)
-    return own in (_norm_path(app.install_location), _norm_path(os.path.dirname(exe) if exe else ""))
+    candidates = (app.install_location, os.path.dirname(exe) if exe else "")
+    return any(c and _norm_path(c) in own for c in candidates)
 
 
 def _resolve_bare_command(name: str) -> str:
@@ -640,6 +641,17 @@ def _msi_uninstall_string_is_broken(cmd: str) -> bool:
     return bool(_MSI_INSTALL_SWITCH_RE.search(cmd)) and not bool(_MSI_UNINSTALL_SWITCH_RE.search(cmd))
 
 
+_PS_TRAILING_POLICY_RE = re.compile(
+    r'^(?P<exe>"[^"]*powershell(?:\.exe)?"|[^\s"]*powershell(?:\.exe)?)\s+'
+    r'(?P<cmd>-c(?:ommand)?\s+"[^"]*")\s+(?P<policy>-ExecutionPolicy\s+\w+)\s*$',
+    re.IGNORECASE)
+
+
+def _move_powershell_policy_first(cmd: str) -> str:
+    m = _PS_TRAILING_POLICY_RE.match(cmd)
+    return f"{m['exe']} {m['policy']} {m['cmd']}" if m else cmd
+
+
 def _looks_like_product_code(key_name: str) -> bool:
     k = (key_name or "").strip()
     return k.startswith("{") and k.endswith("}")
@@ -662,7 +674,7 @@ def build_uninstall_command(app: InstalledApp, silent: bool = False) -> Optional
 
     if not cmd:
         return cmd
-    return os.path.expandvars(cmd)
+    return _move_powershell_policy_first(os.path.expandvars(cmd))
 
 
 def run_uninstaller(app: InstalledApp, silent: bool = False) -> tuple[bool, str]:
@@ -1180,8 +1192,12 @@ _INSTALL_ARTIFACT_TOKENS = {
 }
 
 
+def _has_variant_marker(entry_tokens: set, app_tokens: set) -> bool:
+    return bool((entry_tokens & _VARIANT_MARKER_TOKENS) - app_tokens)
+
+
 def _looks_like_different_variant(entry_tokens: set, app_tokens: set) -> bool:
-    if (entry_tokens & _VARIANT_MARKER_TOKENS) - app_tokens:
+    if _has_variant_marker(entry_tokens, app_tokens):
         return True
     extra = entry_tokens - app_tokens - _INSTALL_ARTIFACT_TOKENS
     extra = {t for t in extra if not t.isdigit()}
@@ -1277,7 +1293,7 @@ def _is_windows_own_exe(exe_name: str) -> bool:
     return False
 
 
-def _scan_prefetch_leftovers(token: str) -> list["LeftoverItem"]:
+def _scan_prefetch_leftovers(token) -> list["LeftoverItem"]:
     if not token:
         return []
     prefetch_dir = _prefetch_dir()
@@ -1430,6 +1446,33 @@ def _scan_shortcut_leftovers(primary: str, app_tokens: set) -> list["LeftoverIte
                 continue
             seen_paths.add(norm)
             items.append(item)
+    return items
+
+
+def _scan_shortcuts_into_dirs(dirs_low: list[str]) -> list["LeftoverItem"]:
+    from .core_portable import read_lnk_target
+    items: list[LeftoverItem] = []
+    for root in _shortcut_roots():
+        if not os.path.isdir(root):
+            continue
+        root_depth = root.rstrip("\\/").count(os.sep)
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            if dirpath.rstrip("\\/").count(os.sep) - root_depth >= 3:
+                dirnames[:] = []
+            for name in filenames:
+                if not name.lower().endswith(".lnk"):
+                    continue
+                full = os.path.join(dirpath, name)
+                target = read_lnk_target(full).lower()
+                if not target or os.path.exists(target):
+                    continue
+                if not any(_path_prefix_match(target, d) for d in dirs_low):
+                    continue
+                try:
+                    size_kb = max(1, os.path.getsize(full) // 1024)
+                except OSError:
+                    size_kb = 0
+                items.append(LeftoverItem(kind="file", path=full, size_kb=size_kb))
     return items
 
 
@@ -2054,16 +2097,26 @@ def mark_user_data(items: list["LeftoverItem"], install_dirs_low: Optional[list[
             continue
 
 
+def _list_subdirs(root: str) -> list[tuple[str, str]]:
+    result = []
+    try:
+        with os.scandir(root) as it:
+            for entry in it:
+                try:
+                    if entry.is_dir():
+                        result.append((entry.name, entry.path))
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return result
+
+
 def _scan_microsoft_folder_children(container: str, primary: str, app_tokens: set,
                                     seen_paths: set) -> list["LeftoverItem"]:
     found: list[LeftoverItem] = []
-    try:
-        entries = os.listdir(container)
-    except Exception:
-        return found
-    for entry in entries:
-        full = os.path.join(container, entry)
-        if not os.path.isdir(full) or _is_protected_dir(full):
+    for entry, full in _list_subdirs(container):
+        if _is_protected_dir(full):
             continue
         entry_tokens = _entry_match_tokens(entry)
         if not entry_tokens or not entry_tokens <= app_tokens or not _tokens_match(entry_tokens, primary):
@@ -2079,20 +2132,18 @@ def _trusted_parent_tokens(app: "InstalledApp", app_tokens: set) -> set:
     return (app_tokens | _entry_match_tokens(app.publisher)) - (_WEAK_TOKENS | _GENERIC_TOKENS)
 
 
+_MAX_VARIANT_FOLDERS = 3
+
+
 def _scan_folder_subtree(root: str, primary: str, app_tokens: set, depth: int,
                           max_depth: int, seen_paths: set,
                           trusted_tokens: Optional[set] = None,
                           parent_trusted: bool = True,
-                          allow_microsoft: bool = True) -> list["LeftoverItem"]:
+                          allow_microsoft: bool = True,
+                          variant_candidates: Optional[list] = None,
+                          other_tokens: Optional[set] = None) -> list["LeftoverItem"]:
     found: list[LeftoverItem] = []
-    try:
-        entries = os.listdir(root)
-    except Exception:
-        return found
-    for entry in entries:
-        full = os.path.join(root, entry)
-        if not os.path.isdir(full):
-            continue
+    for entry, full in _list_subdirs(root):
         if _is_protected_dir(full):
             if entry.lower() == "microsoft" and allow_microsoft and depth < max_depth \
                     and os.path.normcase(os.path.normpath(full)) in _protected_container_set():
@@ -2101,6 +2152,12 @@ def _scan_folder_subtree(root: str, primary: str, app_tokens: set, depth: int,
         entry_tokens = _entry_match_tokens(entry)
         if _tokens_match(entry_tokens, primary):
             if _looks_like_different_variant(entry_tokens, app_tokens):
+                if (variant_candidates is not None and depth == 1
+                        and not _has_variant_marker(entry_tokens, app_tokens)):
+                    extra = entry_tokens - app_tokens - _INSTALL_ARTIFACT_TOKENS
+                    compact = re.sub(r"[^a-z0-9]", "", entry.lower())
+                    if compact.startswith(primary) and not (extra & (other_tokens or set())):
+                        variant_candidates.append((len(compact) - len(primary), full))
                 continue
             norm = os.path.normcase(os.path.normpath(full))
             if norm not in seen_paths:
@@ -2114,7 +2171,7 @@ def _scan_folder_subtree(root: str, primary: str, app_tokens: set, depth: int,
                 full, primary, app_tokens, depth + 1, max_depth, seen_paths,
                 trusted_tokens,
                 trusted_tokens is None or bool(entry_tokens & trusted_tokens),
-                allow_microsoft))
+                allow_microsoft, variant_candidates, other_tokens))
     return found
 
 
@@ -2631,7 +2688,8 @@ def scan_leftovers(app: InstalledApp) -> list[LeftoverItem]:
 
     other_tokens, other_split_tokens = _other_apps_token_sets(app.uid)
 
-    primary = _primary_name_token(_product_name_tokens(tokens, pub_tokens), other_tokens, other_split_tokens)
+    product_tokens = _product_name_tokens(tokens, pub_tokens)
+    primary = _primary_name_token(product_tokens, other_tokens, other_split_tokens)
     if not primary:
         primary = None
     primary_ambiguous = bool(primary) and primary in other_tokens
@@ -2647,16 +2705,29 @@ def scan_leftovers(app: InstalledApp) -> list[LeftoverItem]:
             items.append(LeftoverItem(kind="folder", path=install_loc,
                                        size_kb=_dir_size_kb(install_loc), source="path"))
 
+    variant_candidates: list = []
     for root in _candidate_folder_roots() if (primary and not primary_ambiguous) else []:
         items.extend(_tagged("name", _scan_folder_subtree(
             root, primary, app_tokens, depth=1, max_depth=2, seen_paths=seen_paths,
             trusted_tokens=_trusted_parent_tokens(app, app_tokens),
-            allow_microsoft="microsoft" in _entry_match_tokens(app.publisher))))
+            allow_microsoft="microsoft" in _entry_match_tokens(app.publisher),
+            variant_candidates=variant_candidates, other_tokens=other_tokens)))
+    for _, full in sorted(variant_candidates)[:_MAX_VARIANT_FOLDERS]:
+        norm = os.path.normcase(os.path.normpath(full))
+        if norm in seen_paths:
+            continue
+        seen_paths.add(norm)
+        item = LeftoverItem(kind="folder", path=full, size_kb=_dir_size_kb(full), source="name")
+        item.uncertain = True
+        items.append(item)
 
     items = _drop_nested_folder_duplicates(items)
 
     if primary and not primary_ambiguous:
-        items.extend(_tagged("name", _scan_prefetch_leftovers(primary)))
+        prefetch_tokens = {primary}
+        if len(product_tokens) >= 2:
+            prefetch_tokens.add("".join(product_tokens[:2]))
+        items.extend(_tagged("name", _scan_prefetch_leftovers(prefetch_tokens)))
         items.extend(_tagged("name", _scan_shortcut_leftovers(primary, app_tokens)))
 
     reg_search_roots = [
@@ -2696,6 +2767,7 @@ def scan_leftovers(app: InstalledApp) -> list[LeftoverItem]:
             items.extend(_tagged("path", _scan_path_named_value_leftovers(
                 winreg.HKEY_CURRENT_USER, muicache_subkey, install_dirs_low)))
         items.extend(_tagged("path", _scan_installer_folders_leftovers(install_dirs_low)))
+        items.extend(_tagged("path", _scan_shortcuts_into_dirs(install_dirs_low)))
     items.extend(_tagged("trace", _scan_tracing_leftovers(_remembered_exe_stems.get(app.uid, set()))))
     items.extend(_tagged("trace", _scan_prefetch_by_exe(_remembered_exe_stems.get(app.uid, set()))))
     if primary and not primary_ambiguous:
@@ -2766,6 +2838,10 @@ def scan_leftovers(app: InstalledApp) -> list[LeftoverItem]:
     mark_user_data(items, install_dirs_low)
     expand_corroboration(items, install_dirs_low)
     _mark_publisher_containers()
+    by_source: dict = {}
+    for it in items:
+        by_source[it.source] = by_source.get(it.source, 0) + 1
+    _log_uninstall(f"scan: primary={primary!r} ambiguous={primary_ambiguous} items={len(items)} sources={by_source}")
     return items
 
 
@@ -2805,8 +2881,9 @@ def _shfile_delete(path: str) -> int:
         op.fAnyOperationsAborted = False
         op.hNameMappings = None
         op.lpszProgressTitle = None
-        return int(ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)))
-    except Exception:
+        return int(ctypes.WinDLL("shell32").SHFileOperationW(ctypes.byref(op)))
+    except Exception as e:
+        _log_uninstall(f"SHFileOperation failed for {path!r}: {e!r}")
         return -1
 
 
@@ -3204,8 +3281,8 @@ def _record_backup_entry(app_name: str, hive_name: str, subkey: str, backup_path
         if targets:
             entry["targets"] = targets
         if not _seal_backup(backup_path):
-            print(f"[backup] nie zapisano skrotu kopii {backup_path} (brak uprawnien "
-                  f"administratora?) — tej kopii nie bedzie mozna przywrocic", file=sys.stderr)
+            print(f"[backup] hash of {backup_path} not saved (no administrator rights?) - "
+                  f"this backup cannot be restored", file=sys.stderr)
         entries.append(entry)
         return _save_backup_index(_enforce_backup_limit(entries))
 
@@ -3256,6 +3333,17 @@ def _log_clean(value) -> str:
     return re.sub(r"[\x00-\x1f\x7f]+", " ", str(value))[:1000]
 
 
+def _log_has_registry_backup(results: list) -> bool:
+    for status, kind, path, _error in results:
+        if status not in ("ok", "partial", "reboot"):
+            continue
+        if kind == "registry":
+            return True
+        if kind == "registry_value" and not any(s in str(path).lower() for s in _NO_BACKUP_VALUE_SUBKEYS):
+            return True
+    return False
+
+
 def write_uninstall_log(app_name: str, freed_kb: int, results: list,
                         confirmed: bool = True) -> str:
     try:
@@ -3299,8 +3387,10 @@ def write_uninstall_log(app_name: str, freed_kb: int, results: list,
             "",
             "Files and folders were sent to the Recycle Bin. Items marked AT RESTART were",
             "locked and are deleted permanently (not via the Recycle Bin) when the computer",
-            "restarts. Registry keys were exported first - see the Registry backups tab.",
+            "restarts.",
         ] if results else ["No leftovers were removed."]
+        if results and _log_has_registry_backup(results):
+            tail[-1] += " Registry keys were exported first - see the Registry backups tab."
 
         text = "\n".join(head + lines + tail) + "\n"
         base = f"{_safe_backup_name(app_name)}_{now:%Y%m%d_%H%M%S}"
@@ -4235,7 +4325,6 @@ def _taskcache_parts(hive: int, subkey: str) -> Optional[tuple[str, str]]:
 
 
 def _scheduled_task_path(section: str, tail: str) -> Optional[str]:
-    base = _TASKCACHE_PREFIX.rstrip("\\")
     flags = winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0)
     try:
         if section == "tree":

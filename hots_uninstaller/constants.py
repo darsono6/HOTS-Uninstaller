@@ -15,6 +15,17 @@ def load_settings() -> dict:
         return {}
     return data if isinstance(data, dict) else {}
 
+def load_hidden(key: str) -> set:
+    value = load_settings().get(key)
+    return {v for v in value if isinstance(v, str) and v} if isinstance(value, list) else set()
+
+
+def save_hidden(key: str, hidden: set):
+    fresh = load_settings()
+    fresh[key] = sorted(hidden)
+    save_settings(fresh)
+
+
 def updates_on_startup(settings: dict) -> bool:
     return str(settings.get("check_updates_on_startup", "1")).strip().lower() in ("1", "true", "yes")
 

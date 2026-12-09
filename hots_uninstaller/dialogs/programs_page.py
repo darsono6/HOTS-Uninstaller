@@ -1,5 +1,4 @@
 import os
-import subprocess
 import webbrowser
 from datetime import date, datetime
 from urllib.parse import quote
@@ -15,7 +14,7 @@ from PySide6.QtGui import QColor, QPainter, QFontMetrics, QFont
 
 from ..icons import FIF
 from ..ui_parts import SearchLineEdit
-from ..constants import DARK, css_color, load_settings, save_settings
+from ..constants import DARK, css_color, load_hidden, load_settings, save_hidden, save_settings
 from ..i18n import T
 from ..proc_utils import popen_no_busy_cursor
 from ..widgets_qt import (
@@ -201,6 +200,14 @@ class _ProgramItemDelegate(HoverHelpDelegateMixin, QStyledItemDelegate):
         name_rect = QRect(name_left, r.top(), max_name_width, r.height())
         return icon_rect, name_rect, help_rect, size_rect, delete_rect
 
+    def monitor_dot_rect(self, row_rect: QRect, app) -> QRect:
+        size_rect = self.hit_rects(row_rect, app.display_name)[3]
+        font = QFont(self._name_font())
+        font.setPointSize(8)
+        text_w = QFontMetrics(font).horizontalAdvance(app.size_display) if app.size_display else 0
+        x = size_rect.right() + 1 - text_w - self.MONITOR_GAP - self.MONITOR_DOT
+        return QRect(x, row_rect.center().y() - self.MONITOR_DOT // 2, self.MONITOR_DOT, self.MONITOR_DOT)
+
     def _paint_header(self, painter: QPainter, option, header: dict):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
@@ -265,7 +272,6 @@ class _ProgramItemDelegate(HoverHelpDelegateMixin, QStyledItemDelegate):
 
         self.paint_help_icon(painter, help_rect, index.row())
 
-        size_text_w = 0
         if app.size_display:
             size_font = painter.font()
             size_font.setPointSize(8)
@@ -273,14 +279,11 @@ class _ProgramItemDelegate(HoverHelpDelegateMixin, QStyledItemDelegate):
             painter.setFont(size_font)
             painter.setPen(QColor(DARK["fg2"]))
             painter.drawText(size_rect, Qt.AlignVCenter | Qt.AlignRight, app.size_display)
-            size_text_w = QFontMetrics(size_font).horizontalAdvance(app.size_display)
 
         if index.data(_ProgramsListModel.MonitoredRole):
-            mon_x = size_rect.right() + 1 - size_text_w - self.MONITOR_GAP - self.MONITOR_DOT
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(DARK["accent"]))
-            painter.drawEllipse(QRect(mon_x, option.rect.center().y() - self.MONITOR_DOT // 2,
-                                      self.MONITOR_DOT, self.MONITOR_DOT))
+            painter.drawEllipse(self.monitor_dot_rect(option.rect, app))
 
         (self._delete_icon_disabled if app.is_own else self._delete_icon).paint(painter, delete_rect)
 
@@ -307,6 +310,10 @@ class _ProgramsListView(HoverHelpViewMixin, QListView):
         self.on_toggle_group = None
         self.on_show_info = None
         self._own_tip_row = -1
+        self._tip_timer = QTimer(self)
+        self._tip_timer.setSingleShot(True)
+        self._tip_timer.timeout.connect(self._show_delayed_tip)
+        self._tip_pending = None
         self._init_hover_help_view()
 
         self.empty_label = QLabel("", self.viewport())
@@ -330,16 +337,28 @@ class _ProgramsListView(HoverHelpViewMixin, QListView):
 
     def _close_help_popup(self, *_args):
         self._own_tip_row = -1
+        self._tip_timer.stop()
+        self._tip_pending = None
         super()._close_help_popup()
 
-    def _sync_own_tip(self, row: int, delete_rect=None):
-        if row == self._own_tip_row:
+    def _show_delayed_tip(self):
+        if self._tip_pending is not None and self.on_show_info:
+            self._help_popup = self.on_show_info(*self._tip_pending)
+        self._tip_pending = None
+
+    def _sync_tip(self, key, rect=None, text: str = "", width=300, delay_ms: int = 0):
+        if key == self._own_tip_row:
             return
         self._close_help_popup()
-        if row != -1 and self.on_show_info:
-            self._own_tip_row = row
-            self._help_popup = self.on_show_info(
-                T("prog_own_app_blocked"), self.mapToGlobal(delete_rect.bottomLeft()), 300)
+        if key == -1 or not self.on_show_info:
+            return
+        self._own_tip_row = key
+        args = (text, self.mapToGlobal(rect.bottomLeft()), width)
+        if delay_ms:
+            self._tip_pending = args
+            self._tip_timer.start(delay_ms)
+        else:
+            self._help_popup = self.on_show_info(*args)
 
     def set_empty_text(self, text: str):
         self.empty_label.setText(text)
@@ -366,7 +385,7 @@ class _ProgramsListView(HoverHelpViewMixin, QListView):
             delegate.set_hover_row(-1, self)
             delegate.set_name_hover(-1, self)
             self.setCursor(Qt.PointingHandCursor)
-            self._sync_own_tip(-1)
+            self._sync_tip(-1)
             if self._hover_help_row != -1 and not self._popup_hit(pos):
                 self._close_help_popup()
             super().mouseMoveEvent(event)
@@ -383,14 +402,21 @@ class _ProgramsListView(HoverHelpViewMixin, QListView):
 
             over_help = self.hover_help_on_move(delegate, index.row(), app, name_rect, help_rect, pos)
             over_own_delete = app is not None and app.is_own and delete_rect.contains(pos)
-            self._sync_own_tip(index.row() if over_own_delete else -1, delete_rect)
+            dot_rect = (delegate.monitor_dot_rect(self.visualRect(index), app).adjusted(-4, -4, 4, 4)
+                        if app is not None and index.data(_ProgramsListModel.MonitoredRole) else None)
+            if over_own_delete:
+                self._sync_tip((index.row(), "own"), delete_rect, T("prog_own_app_blocked"))
+            elif dot_rect is not None and dot_rect.contains(pos):
+                self._sync_tip((index.row(), "monitor"), dot_rect, T("prog_monitored_dot_tip"), None, 1000)
+            else:
+                self._sync_tip(-1)
             if over_help or (delete_rect.contains(pos) and not over_own_delete):
                 self.setCursor(Qt.PointingHandCursor)
             else:
                 self.setCursor(Qt.ArrowCursor)
         else:
             delegate.set_name_hover(-1, self)
-            self._sync_own_tip(-1)
+            self._sync_tip(-1)
             self.setCursor(Qt.ArrowCursor)
 
         if not over_help and self._hover_help_row != -1 and not self._popup_hit(pos):
@@ -434,11 +460,15 @@ class _ProgramsListView(HoverHelpViewMixin, QListView):
 
 
 class ProgramsPage(HOTSPage):
+    stats_changed = Signal()
+    _stats_ready = False
     def __init__(self, parent=None):
         super().__init__("programsInterface", FIF.DESKTOP, T("prog_title"), parent)
         self._all_apps: list = []
         self._filter_text = ""
         self._show_system = False
+        self._show_hidden = False
+        self._hidden = load_hidden("hidden_programs")
         self._monitored_uids: set = set()
         self._monitored_dates: dict = {}
         self._search_debounce = QTimer(self)
@@ -506,6 +536,12 @@ class ProgramsPage(HOTSPage):
         attach_fluent_tip(self._show_system_btn, T("opt_show_system"))
         lay.addWidget(self._show_system_btn, 0, Qt.AlignTop)
 
+        self._show_hidden_btn = HOTSButton(FIF.HIDE, DARK["accent"], "")
+        self._show_hidden_btn.setFixedWidth(44)
+        self._show_hidden_btn.clicked.connect(self._toggle_show_hidden)
+        attach_fluent_tip(self._show_hidden_btn, T("opt_show_hidden"))
+        lay.addWidget(self._show_hidden_btn, 0, Qt.AlignTop)
+
         return frame
 
     def _build_status_bar(self) -> QWidget:
@@ -566,9 +602,22 @@ class ProgramsPage(HOTSPage):
         if is_shutting_down():
             return
         self._all_apps = apps
+        stale = self._hidden - {a.uid for a in apps} if apps else set()
+        if stale:
+            self._hidden -= stale
+            save_hidden("hidden_programs", self._hidden)
         self.model.set_monitored(self._monitored_uids)
         self._apply_filter()
+        self._stats_ready = True
+        self.stats_changed.emit()
         self._prefetch_icons(apps)
+
+    def stats(self):
+        if not self._stats_ready:
+            return None
+        apps = [a for a in self._all_apps if not a.is_component and a.uid not in self._hidden]
+        dates = self._monitored_dates
+        return {"total": len(apps), "new": sum(1 for a in apps if _is_new_program(a, dates))}
 
     def _prefetch_icons(self, apps: list):
         shown = [row[1] for row in self.model._rows if row[0] == "app"]
@@ -591,6 +640,19 @@ class ProgramsPage(HOTSPage):
         self._show_system_btn.set_accent(self._show_system)
         self._apply_filter()
 
+    def _toggle_show_hidden(self):
+        if not self._hidden:
+            return
+        self._show_hidden = not self._show_hidden
+        self._show_hidden_btn.set_accent(self._show_hidden)
+        self._apply_filter()
+
+    def _toggle_hidden(self, app):
+        self._hidden ^= {app.uid}
+        save_hidden("hidden_programs", self._hidden)
+        self._apply_filter()
+        self.stats_changed.emit()
+
     def _on_sort_changed(self, mode: str):
         fresh = load_settings()
         fresh["programs_sort"] = mode
@@ -605,6 +667,9 @@ class ProgramsPage(HOTSPage):
         self._apply_filter()
 
     def _apply_filter(self):
+        if self._show_hidden and not self._hidden:
+            self._show_hidden = False
+            self._show_hidden_btn.set_accent(False)
         apps = self._all_apps
         if not self._show_system:
             apps = [a for a in apps if not a.is_component]
@@ -612,6 +677,8 @@ class ProgramsPage(HOTSPage):
             apps = [a for a in apps
                     if self._filter_text in (a.display_name or "").lower()
                     or self._filter_text in (a.publisher or "").lower()]
+        hidden_apps = [a for a in apps if a.uid in self._hidden]
+        apps = [a for a in apps if a.uid not in self._hidden]
 
         dates = self._monitored_dates
         new_apps = sorted(
@@ -642,15 +709,22 @@ class ProgramsPage(HOTSPage):
             if not collapsed:
                 rows.extend(("app", a) for a in group_apps)
 
+        if self._show_hidden and hidden_apps:
+            collapsed = bool(self._collapsed.get("hidden"))
+            rows.append(("header", "hidden", T("group_hidden"), len(hidden_apps), collapsed))
+            if not collapsed:
+                rows.extend(("app", a) for a in sorted(hidden_apps, key=lambda a: (a.display_name or "").lower()))
+
+        shown = len(apps) + (len(hidden_apps) if self._show_hidden else 0)
         self.model.set_rows(rows)
-        self.view.show_empty(not apps)
-        self._update_status(len(apps))
+        self.view.show_empty(not shown)
+        self._update_status(shown)
 
     def _update_status(self, shown: int):
         total = len(self._all_apps)
         self.status_label.setText(T("status_count_simple", shown=shown, total=total))
 
-    def _show_info_popup(self, text: str, global_pos, width: int):
+    def _show_info_popup(self, text: str, global_pos, width=None):
         return show_fluent_popup_at(global_pos, text, width=width)
 
     def _show_help_popup(self, app, global_pos):
@@ -667,7 +741,10 @@ class ProgramsPage(HOTSPage):
             items.append(("📁", DARK["fg2"], T("menu_open_location"), lambda: self._open_location(app)))
         items.append(("🔑", DARK["fg2"], T("menu_open_registry"), lambda: cu.open_registry_key(app)))
         items.append(("🌐", "#60c8ff", T("menu_search_google"), lambda: self._search_google(app)))
-        items.append(("⧉", DARK["fg2"], T("menu_copy_name"), lambda: self._copy_name(app)))
+        items.append(("📋", DARK["fg2"], T("menu_copy_name"), lambda: self._copy_name(app)))
+        hidden = app.uid in self._hidden
+        items.append(("👀" if hidden else "🚫", DARK["fg2"], T("menu_unhide" if hidden else "menu_hide"),
+                      lambda: self._toggle_hidden(app)))
 
         self._ctx_menu = HOTSContextMenu(self, items)
         self._ctx_menu.popup(global_pos)

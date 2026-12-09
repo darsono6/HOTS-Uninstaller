@@ -342,6 +342,8 @@ class MonitorPage(HOTSPage):
     STATE_COMPARING = "comparing"
     STATE_DONE = "done"
 
+    installation_finished = Signal()
+
     def __init__(self, parent=None):
         super().__init__("monitorInterface", FIF.SEARCH, T("monitor_title"), parent)
         self._before_snapshot = None
@@ -438,7 +440,7 @@ class MonitorPage(HOTSPage):
 
         self._save_log_btn = HOTSButton(FIF.SAVE if hasattr(FIF, "SAVE") else FIF.DOCUMENT, DARK["fg2"], T("btn_save_monitor_log"))
         self._save_log_btn.fit_to_content()
-        self._save_log_btn.setEnabled(False)
+        self._save_log_btn.setVisible(False)
         self._save_log_btn.clicked.connect(self._save_unsaved_log)
         lay.addWidget(self._save_log_btn, 0, Qt.AlignTop)
 
@@ -646,7 +648,7 @@ class MonitorPage(HOTSPage):
         self.table.setRowCount(0)
         self._results = []
         self._unsaved_log = None
-        self._save_log_btn.setEnabled(False)
+        self._save_log_btn.setVisible(False)
         self._export_btn.setEnabled(False)
         self._set_state(self.STATE_SNAPSHOTTING)
         self.begin_busy()
@@ -867,13 +869,15 @@ class MonitorPage(HOTSPage):
                 self._save_log(app_name, key_name)
             else:
                 self._unsaved_log = (app_name, key_name)
-                self._save_log_btn.setEnabled(True)
+                self._save_log_btn.setVisible(True)
+                self.installation_finished.emit()
                 HOTSDialog.info(self, T("app_title"), T("monitor_log_not_saved"))
 
     def _save_log(self, app_name: str, key_name: str):
         log_path = cm.save_monitor_log(app_name, self._results, key_name)
         self._saved_app_name = app_name
         self._saved_key_name = key_name
+        self.installation_finished.emit()
         if log_path:
             HOTSDialog.info(self, T("app_title"), T("monitor_log_saved", name=app_name))
         else:
@@ -884,7 +888,7 @@ class MonitorPage(HOTSPage):
             return
         app_name, key_name = self._unsaved_log
         self._unsaved_log = None
-        self._save_log_btn.setEnabled(False)
+        self._save_log_btn.setVisible(False)
         self._save_log(self._current_app_name() or app_name, key_name)
 
     def _populate_table(self, items: list):

@@ -1,4 +1,4 @@
-HOTS Uninstaller v1.1
+HOTS Uninstaller v1.2
 =====================
 
 A desktop application for removing programs completely - including the
@@ -47,14 +47,19 @@ MAIN FEATURES
 - Windows Apps: uninstall Microsoft Store (UWP) apps, with warnings for
   core Windows components and an option to show hidden components and
   apps of other accounts
+- Hide programs and Windows Apps: right-click > Hide removes an entry
+  from the list; a button in the top bar shows the hidden ones in a
+  separate "Hidden" group, where "Remove from hidden" brings them back.
+  The leftover scan still knows hidden programs are installed
 - Startup manager: registry Run keys, Startup folders, scheduled tasks,
   services and Store app startup tasks. Disabling is reversible and uses
   Windows' own startup switch; entries can also be removed (services can
   only be switched on/off)
-- Junk files: 19 categories (temp files, Windows Update cache, crash
+- Junk files: 20 categories (temp files, Windows Update cache, crash
   dumps, error reports, logs, browser cache, thumbnails, Prefetch, GPU
-  shader cache (DirectX, NVIDIA, AMD, Intel), app caches, Recycle Bin and
-  more). A select-all switch in the scan settings turns on the default
+  shader cache (DirectX, NVIDIA, AMD, Intel), app caches, developer tool
+  caches (npm, pip, Yarn, NuGet and more), Recycle Bin and more). A
+  select-all switch in the scan settings turns on the default
   categories. Opt-in extras: browser history, Windows.old and old restore
   points. Nothing is deleted automatically; optional Recycle Bin mode
 - Install Monitor: takes a snapshot of the registry and disk, runs the
@@ -98,27 +103,40 @@ Removing the wrong thing can still break a program. Keep the
 restore-point option on for anything important.
 
 
-WHAT'S NEW IN 1.1
+WHAT'S NEW IN 1.2
 -----------------
-- New visual effects: Acrylic material next to Mica, a glow effect with
-  adjustable strength, and a switch to turn window effects off
-- New Graphite accent color (6 accent colors in total)
-- Rebuilt Options page: Language and Appearance, Updates, About and
-  Support
-- License information: the About page opens the full license and the
-  third-party notices
-- Updates: clicking an available update now downloads the installer
-  directly, instead of only opening the repository page
-- Copy diagnostics: a new button on the About page copies anonymized
-  system and program information to the clipboard, ready to paste into
-  a bug report
-- 3 new languages: Russian, Italian and Portuguese (8 in total)
-- Junk files: select-all switch in the scan settings, more GPU shader
-  caches (AMD and Intel), shorter category names, a running Steam is
-  skipped when cleaning app caches
-- Programs: "Open file location" now also works for programs that do not
-  register an install folder (for example Microsoft Edge and many
-  MSI-based programs); group headers use your accent color
+- Home page: a new start page with four tiles - Programs, Windows Apps,
+  Startup and Junk Files. Each shows live numbers (installed and new
+  programs and apps, enabled and new startup entries, the space you
+  can free) and opens the matching page when clicked. The Junk Files
+  tile shows the result of your last scan; nothing is scanned until you
+  press Scan. A "Show on startup" switch in the corner of the page
+  chooses whether the program opens on Home or on Programs
+- Hide apps: any program or Microsoft Store app can be hidden from its
+  list with right-click > Hide. A new button in the top bar shows the
+  hidden ones in a separate "Hidden" group at the bottom of the list,
+  where "Remove from hidden" brings them back. Hiding only changes the
+  view: hidden apps are not counted on the Home tiles, but the leftover
+  scan still knows they are installed
+- Startup: a new "New" group at the top for entries HOTS Uninstaller
+  saw for the first time in the last 14 days, also counted on the Home
+  tile. The Home tile now updates right after you disable, enable or
+  remove an entry
+- Glow on every page: the soft accent glow from Home now sits behind
+  the whole window and is controlled by Options > Appearance > Glow.
+  It has the same strength in the light and the dark theme
+- Self-protection: HOTS Uninstaller no longer offers to uninstall
+  itself while it is running: its entry stays in the Programs list with
+  a greyed-out trash icon and no uninstall item in the context menu
+  (use Windows Settings > Apps instead)
+- Developer tool caches: a new junk category for the caches of npm,
+  pip, Yarn, pnpm, NuGet, Go, Bun and uv. It is off by default and the
+  caches are deleted permanently, because the tools download them
+  again when needed
+- Scan engine: minor improvements to leftover detection and to
+  uninstalling programs with non-standard uninstall commands
+- Space Grotesk: the Home page uses this font (SIL Open Font License
+  1.1)
 - Several fixes and stability improvements
 
 

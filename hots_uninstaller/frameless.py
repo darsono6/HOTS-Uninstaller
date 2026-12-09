@@ -38,18 +38,22 @@ def _noise_tile() -> QImage:
     return _noise_cache
 
 
-def _glow_image(w: int, h: int, color: QColor, strength: float) -> QImage:
-    grad = QRadialGradient(QPointF(w * 0.75, 0), max(w, h) * 0.85)
-    steps = 16
-    for i in range(steps + 1):
-        t = i / steps
-        stop = QColor(color)
-        stop.setAlphaF(strength * (1.0 - t) ** 2)
-        grad.setColorAt(t, stop)
+_GLOW_SPOTS = ((0.15, 0.04, 0.65, "accent", 0.43), (0.95, 0.98, 0.6, "sort_size", 0.34))
+
+
+def _glow_image(w: int, h: int, glows: list) -> QImage:
     img = QImage(w, h, QImage.Format_RGBA64_Premultiplied)
     img.fill(Qt.transparent)
     p = QPainter(img)
-    p.fillRect(img.rect(), grad)
+    for fx, fy, radius, color, strength in glows:
+        grad = QRadialGradient(QPointF(w * fx, h * fy), max(w, h) * radius)
+        start = QColor.fromRgb(color)
+        start.setAlphaF(strength)
+        end = QColor.fromRgb(color)
+        end.setAlphaF(0.0)
+        grad.setColorAt(0.0, start)
+        grad.setColorAt(1.0, end)
+        p.fillRect(img.rect(), grad)
     p.setCompositionMode(QPainter.CompositionMode_Plus)
     p.fillRect(img.rect(), QBrush(_noise_tile()))
     p.end()
@@ -789,19 +793,17 @@ class FramelessWindow(QWidget):
         if w < 1 or h < 1:
             return
         x = _constants.GLOW / 100
-        strength = 0.18 * (1.0 - (1.0 - x) ** 2)
-        color = QColor(DARK["accent"])
-        strength *= min(1.0, color.saturationF() * 4.0)
-        if strength < 0.002:
+        level = 1.0 - (1.0 - x) ** 2
+        level *= min(1.0, QColor(DARK["accent"]).saturationF() * 4.0)
+        if level < 0.002:
             return
-        if IS_LIGHT_THEME:
-            color = QColor((color.red() + 255) // 2, (color.green() + 255) // 2, (color.blue() + 255) // 2)
-            strength = min(1.0, strength * 1.8)
+        glows = [(fx, fy, radius, QColor(DARK[name]).rgb(), base * level)
+                 for fx, fy, radius, name, base in _GLOW_SPOTS]
         dpr = self.devicePixelRatioF()
         pw, ph = max(1, round(w * dpr)), max(1, round(h * dpr))
-        key = (pw, ph, color.rgb(), strength)
+        key = (pw, ph, tuple(glows))
         if self._glow_img is None or (key != self._glow_key and self._glow_ready):
-            self._glow_img = _glow_image(pw, ph, color, strength)
+            self._glow_img = _glow_image(pw, ph, glows)
             self._glow_key = key
             self._glow_ready = False
         elif key != self._glow_key and not self._glow_timer.isActive():

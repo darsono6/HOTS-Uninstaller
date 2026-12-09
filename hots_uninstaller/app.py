@@ -18,7 +18,7 @@ from .nav_rail import NavRail
 from .frameless import FramelessWindow
 from .bg_tasks import start_bg_thread, is_shutting_down, register_wakeup, register_qthread
 from .dialogs import (
-    ProgramsPage, AppxPage, StartupPage, JunkPage, MonitorPage, BackupsPage, AboutPage, SupportPage, OptionsPage,
+    HomePage, ProgramsPage, AppxPage, StartupPage, JunkPage, MonitorPage, BackupsPage, AboutPage, SupportPage, OptionsPage,
 )
 
 # The name must match _ACTIVATE_EVENT_NAME in the launcher. The program runs elevated and UIPI blocks a non-elevated
@@ -138,7 +138,13 @@ class UninstallerWindow(FramelessWindow):
         self.appxPage = AppxPage(self)
         self.startupPage = StartupPage(self)
         self.junkPage = JunkPage(self)
+        self.homePage = HomePage(
+            self, self.programsPage, self.appxPage, self.startupPage, self.junkPage,
+            on_open=self._open_from_home, on_scan_junk=self.junkPage._scan_async,
+            on_start_changed=lambda on: self._save_settings_merged(start_on_home=on),
+        )
         self.monitorPage = MonitorPage(self)
+        self.monitorPage.installation_finished.connect(self.programsPage._load_async)
         self.backupsPage = BackupsPage(self)
         self.aboutPage = AboutPage(self)
         self.supportPage = SupportPage(self)
@@ -366,6 +372,7 @@ class UninstallerWindow(FramelessWindow):
             return FIF.APPLICATION
 
         main_pages = [
+            ("home",     self.homePage,     fif("HOME"),                        T("nav_home")),
             ("programs", self.programsPage, fif("DESKTOP"),                     T("nav_programs")),
             ("appx",     self.appxPage,     fif("STORE_MICROSOFT"),             T("nav_appx")),
             ("startup",  self.startupPage,  fif("SPEED_HIGH"),                  T("nav_startup")),
@@ -391,7 +398,18 @@ class UninstallerWindow(FramelessWindow):
         )
 
         self.stackedWidget.currentChanged.connect(self._sync_rail_from_stack)
-        self._rail.set_current("programs")
+        self._rail.set_current("home")
+        if not self._settings.get("start_on_home", True):
+            self._go_to(self.programsPage, "programs")
+
+    def _open_from_home(self, key: str):
+        pages = {
+            "programs": self.programsPage, "appx": self.appxPage,
+            "startup": self.startupPage, "junk": self.junkPage,
+        }
+        self._go_to(pages[key], key)
+        if key == "junk":
+            self.junkPage.scan_if_needed()
 
     def _go_to(self, page, rail_key: str):
         self.switchTo(page)

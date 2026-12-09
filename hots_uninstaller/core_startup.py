@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import winreg
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -333,13 +334,16 @@ def _cleanup_self_healed_entries(items: list[StartupItem]) -> list[StartupItem]:
 
 def _list_appx_startup_tasks() -> list[StartupItem]:
     items: list[StartupItem] = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        names_future = pool.submit(ca.get_start_apps_friendly_names)
+        locations_future = pool.submit(ca.get_appx_install_locations)
     try:
-        friendly_names = ca.get_start_apps_friendly_names()
+        friendly_names = names_future.result()
     except Exception:
         friendly_names = {}
 
     try:
-        install_locations = ca.get_appx_install_locations()
+        install_locations = locations_future.result()
     except Exception:
         install_locations = None
     lookup_ok = install_locations is not None
@@ -461,10 +465,12 @@ def list_local_startup_items() -> list[StartupItem]:
 
 
 def list_startup_items() -> list[StartupItem]:
-    items = list_local_startup_items()
-    items.extend(_list_scheduled_tasks())
-    items.extend(_list_services())
-    items.extend(_list_appx_startup_tasks())
+    sources = (list_local_startup_items, _list_scheduled_tasks, _list_services, _list_appx_startup_tasks)
+    with ThreadPoolExecutor(max_workers=len(sources)) as pool:
+        futures = [pool.submit(source) for source in sources]
+    items: list[StartupItem] = []
+    for future in futures:
+        items.extend(future.result())
 
     items.sort(key=lambda it: (not it.enabled, it.display_name.lower()))
     return items
@@ -617,7 +623,6 @@ def remove_startup_item(item: StartupItem) -> tuple[bool, str]:
 
 
 def open_containing_folder(item: StartupItem) -> None:
-    import subprocess
     try:
         if item.kind == "folder":
             popen_no_busy_cursor(["explorer.exe", "/select,", item.path])
@@ -647,7 +652,6 @@ def task_full_path(item: StartupItem) -> str:
 
 
 def open_task_scheduler() -> bool:
-    import subprocess
     try:
         popen_no_busy_cursor(["mmc.exe", "taskschd.msc"])
         return True
@@ -656,7 +660,6 @@ def open_task_scheduler() -> bool:
 
 
 def open_registry_key(item: StartupItem) -> bool:
-    import subprocess
     if item.kind == "registry":
         hive_name = "HKEY_CURRENT_USER" if item.hive == winreg.HKEY_CURRENT_USER else "HKEY_LOCAL_MACHINE"
         target = f"{hive_name}\\{item.subkey}"

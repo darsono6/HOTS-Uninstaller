@@ -1,5 +1,6 @@
 import os
 import threading
+import time
 import webbrowser
 from urllib.parse import quote
 
@@ -30,6 +31,13 @@ from ..hover_help import (
 )
 from .. import core_startup as cs
 from .. import core_appx as ca
+
+
+_NEW_STARTUP_DAYS = 14
+
+
+def _seen_key(item: "cs.StartupItem") -> str:
+    return item.uid.replace(cs._DISABLED_PREFIX, "")
 
 
 def _startup_icon_source(item: "cs.StartupItem"):
@@ -480,10 +488,12 @@ class _StartupListView(HoverHelpViewMixin, QListView):
 
 
 class StartupPage(HOTSPage):
+    stats_changed = Signal()
     def __init__(self, parent=None):
         super().__init__("startupInterface", FIF.SPEED_HIGH if hasattr(FIF, "SPEED_HIGH") else FIF.SYNC,
                           T("startup_title"), parent)
         self._all_items: list = []
+        self._first_seen: dict = {}
         self._filter_text = ""
         self._search_debounce = QTimer(self)
         self._search_debounce.setSingleShot(True)
@@ -610,10 +620,42 @@ class StartupPage(HOTSPage):
         if is_shutting_down():
             return
         self._all_items = items
+        self._track_first_seen(items)
         self._apply_filter()
+        self.stats_changed.emit()
         if self._reload_pending and not self._full_loading:
             self._reload_pending = False
             self._load_async()
+
+    def _track_first_seen(self, items: list):
+        fresh = load_settings()
+        stored = fresh.get("startup_first_seen")
+        baseline = not isinstance(stored, dict)
+        known = {} if baseline else stored
+        now = int(time.time())
+        changed = False
+        for it in items:
+            key = _seen_key(it)
+            if key not in known:
+                known[key] = 0 if baseline else now
+                changed = True
+        if changed:
+            fresh["startup_first_seen"] = known
+            save_settings(fresh)
+        self._first_seen = known
+
+    def _is_new(self, item) -> bool:
+        ts = self._first_seen.get(_seen_key(item), 0)
+        return ts > 0 and time.time() - ts <= _NEW_STARTUP_DAYS * 86400
+
+    def stats(self):
+        if not self._loaded_once:
+            return None
+        return {
+            "total": len(self._all_items),
+            "active": sum(1 for i in self._all_items if i.enabled),
+            "new": sum(1 for i in self._all_items if self._is_new(i)),
+        }
 
     def refresh_content(self):
         self._ensure_loaded()
@@ -635,10 +677,18 @@ class StartupPage(HOTSPage):
             items = [i for i in items
                      if self._filter_text in i.display_name.lower()
                      or self._filter_text in (i.command or "").lower()]
+        new_items = sorted((i for i in items if self._is_new(i)),
+                           key=lambda it: self._first_seen[_seen_key(it)], reverse=True)
+        items = [i for i in items if not self._is_new(i)]
         items = sorted(items, key=lambda it: (_group_priority(it), _group_key(it),
                                               it.display_name.lower()))
 
         rows = []
+        if new_items:
+            collapsed = bool(self._collapsed.get("new"))
+            rows.append(("header", "new", T("home_new"), len(new_items), collapsed))
+            if not collapsed:
+                rows.extend(("item", it) for it in new_items)
         groups: dict = {}
         order: list = []
         for it in items:
@@ -660,8 +710,9 @@ class StartupPage(HOTSPage):
         if keep_scroll:
             self.view.doItemsLayout()
             sb.setValue(min(pos, sb.maximum()))
-        self.view.show_empty(not items)
-        self._update_status(len(items))
+        shown = len(items) + len(new_items)
+        self.view.show_empty(not shown)
+        self._update_status(shown)
 
     def _update_status(self, shown: int):
         self._shown_count = shown
@@ -761,6 +812,7 @@ class StartupPage(HOTSPage):
         else:
             self._all_items = [i for i in self._all_items if i is not item]
             self._apply_filter(keep_scroll=True)
+        self.stats_changed.emit()
 
     def _show_context_menu(self, item, global_pos):
         toggle_label = T("menu_toggle_disable") if item.enabled else T("menu_toggle_enable")
@@ -777,7 +829,7 @@ class StartupPage(HOTSPage):
         if item.kind == "task":
             items.append(("🗓", DARK["fg2"], T("menu_open_task_scheduler"), lambda: self._open_task_scheduler(item)))
         if target_path:
-            items.append(("⧉", DARK["fg2"], T("menu_copy_path"), lambda: self._copy_path(target_path)))
+            items.append(("📋", DARK["fg2"], T("menu_copy_path"), lambda: self._copy_path(target_path)))
         items.append(("🔍", "#60c8ff", T("menu_search_google"), lambda: self._search_google(item)))
         if path_exists:
             items.append(("⚙", DARK["fg2"], T("menu_properties"), lambda: cs.show_file_properties(target_path)))

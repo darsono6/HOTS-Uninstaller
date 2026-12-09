@@ -12,7 +12,7 @@
 
 *No account, no subscription, no ads. Just download and run - details at **[hotstools.com/uninstaller](https://hotstools.com/uninstaller/)**.*
 
-<img src="assets/screenshot_main.png" alt="HOTS Uninstaller in front, with HOTS Hosts Lite and HOTS Hosts behind it" width="650"/>
+<img src="assets/screenshot_main.webp" alt="HOTS Uninstaller Home page" width="650"/>
 
 </div>
 
@@ -25,6 +25,7 @@ Windows' own "uninstall" removes a program and quietly leaves the rest behind: f
 - 🗑️ **Uninstall properly** — runs the program's own uninstaller, then scans for the files and registry entries it left behind and lets you review and remove them.
 - 🔍 **Install Monitor** — records exactly what an installer adds to your system *before* you need to uninstall it, so the later cleanup is precise instead of guesswork.
 - 🧹 **Keep Windows clean** — manage startup entries, remove Microsoft Store apps, and clear junk files, all from one window.
+- 🏠 **See it at a glance** — the Home page shows live counts for your programs, Windows Apps, startup entries and junk files, and takes you to any of them with one click.
 
 Nothing is deleted behind your back: every cleanup shows you a list first, and registry keys are backed up before they are removed.
 
@@ -48,24 +49,26 @@ If you'd rather double-check the app yourself first, the full source code is rig
 
 ---
 
-## What's new in 1.1
+## What's new in 1.2
 
-- **New visual effects** — Acrylic material next to Mica, a glow effect with adjustable strength (transparency in Acrylic mode), and a switch to turn window effects off
-- **New accent color** — Graphite joins the existing five, so there are now 6 accent colors
-- **Rebuilt Options page** — expandable cards for Language and Appearance, plus Updates (check for updates on startup, manual check), About and Support
-- **License information** — the About page now opens the full license and the third-party notices
-- **Updates** — clicking an available update now downloads the installer directly, instead of only opening the repository page
-- **Copy diagnostics** — a new button on the About page copies anonymized system and program information to the clipboard, ready to paste into a bug report
-- **3 new languages** — Русский, Italiano and Português, bringing the total to 8
-- **Junk Files** — a "Select all" switch at the top of the scan settings (it turns on the default categories only; the opt-in ones stay your choice), more GPU shader caches (AMD and Intel in addition to DirectX and NVIDIA), shorter category names, and running Steam is now skipped when cleaning app caches
-- **Programs** — "Open file location" now also works for programs that don't register an install folder (for example Microsoft Edge and many MSI-based programs), and group headers use your accent color
-- **Sorting** — a new sort button next to the search box on the Programs and Windows Apps pages: by name, size or install date. The button's color shows the current mode and your choice is remembered
-- **Windows Apps** — a new "New apps" group at the top for apps installed in the last 14 days (the same window as in Programs), and the install date is shown in the app details
+- **Home page** — a new start page with four tiles: Programs, Windows Apps, Startup and Junk Files. Each shows live numbers (installed and new programs and apps, enabled and new startup entries, the space you can free) and opens the matching page when clicked. The Junk Files tile shows the result of your last scan; nothing is scanned until you press **Scan**. A **Show on startup** switch in the corner of the page chooses whether the program opens on Home or on Programs
+- **Hide apps** — any program or Microsoft Store app can be hidden from its list with right-click → **Hide**. A new button in the top bar shows the hidden ones in a separate **Hidden** group at the bottom of the list, where **Remove from hidden** brings them back. Hiding only changes the view: hidden apps are not counted on the Home tiles, but the leftover scan still knows they are installed
+- **Startup** — a new "New" group at the top for entries HOTS Uninstaller saw for the first time in the last 14 days, also counted on the Home tile. The Home tile now updates right after you disable, enable or remove an entry
+- **Glow on every page** — the soft accent glow from Home now sits behind the whole window and is controlled by **Options → Appearance → Glow**. It has the same strength in the light and the dark theme
+- **Self-protection** — HOTS Uninstaller no longer offers to uninstall itself while it is running: its entry stays in the Programs list with a greyed-out trash icon and no uninstall item in the context menu (use Windows Settings → Apps instead).
+- **Developer tool caches** — a new junk category for the caches of npm, pip, Yarn, pnpm, NuGet, Go, Bun and uv. It is off by default and the caches are deleted permanently, because the tools download them again when needed
+- **Scan engine** — minor improvements to leftover detection and to uninstalling programs with non-standard uninstall commands
+- **Space Grotesk** — the Home page uses this font (SIL Open Font License 1.1)
 - Several fixes and stability improvements in the code
 
 ---
 
 ## Everything it can do
+
+<div align="center">
+<img src="assets/screenshot_programs.webp" alt="Programs" width="650"/>
+<br/><sub>Programs — everything installed in one list, with a proper uninstall for each entry</sub>
+</div>
 
 <details>
 <summary><strong>🗑️ Programs &amp; Uninstalling</strong> — click to expand</summary>
@@ -80,12 +83,13 @@ If you'd rather double-check the app yourself first, the full source code is rig
 - **Forced removal of ghost entries** — programs whose uninstaller no longer exists (the entry is still in the list, the files are gone) can be cleaned out. Only the registry entry is removed, with a backup, and the leftover scan runs first
 - **Protected and hidden components** — system components and sub-packages are hidden unless you choose to show them, and carry a warning
 - **Right-click menu** — open the install location, jump to the registry entry, copy the path, view properties, or search the name online
+- **Hide programs** — hide any program from the list with right-click → **Hide**. A button in the top bar shows the hidden ones in a separate **Hidden** group, where **Remove from hidden** brings them back. The leftover scan still knows hidden programs are installed
 - **Remove portable programs** — a "Remove with HOTS" action for standalone `.exe` files cleans up the file and its traces (shortcuts, Prefetch, registry history) without touching the folder it sits in. The installer can also add it to Explorer's right-click menu (an optional setup choice, on by default)
 
 </details>
 
 <div align="center">
-<img src="assets/screenshot_windows_apps.png" alt="Windows Apps" width="650"/>
+<img src="assets/screenshot_windows_apps.webp" alt="Windows Apps" width="650"/>
 <br/><sub>Windows Apps — Microsoft Store apps in one list</sub>
 </div>
 
@@ -95,12 +99,13 @@ If you'd rather double-check the app yourself first, the full source code is rig
 - Lists apps installed from the Microsoft Store, grouped into Microsoft apps and other publishers
 - Uninstall with one click; protected system apps are clearly marked and can't be removed
 - Optional toggle to show hidden components and apps installed for other user accounts
+- Hide any app from the list with right-click → **Hide** and bring it back from the **Hidden** group (button in the top bar)
 - Warnings for background components, extension packages and core Windows parts that can affect other things if removed
 
 </details>
 
 <div align="center">
-<img src="assets/screenshot_startup.png" alt="Startup Manager" width="650"/>
+<img src="assets/screenshot_startup.webp" alt="Startup Manager" width="650"/>
 <br/><sub>Startup — everything that launches with Windows, switched off reversibly</sub>
 </div>
 
@@ -111,19 +116,20 @@ If you'd rather double-check the app yourself first, the full source code is rig
 - **Disable and enable** without uninstalling anything — it uses Windows' own startup switch, so the setting stays as you left it
 - **Remove** entries permanently (services can only be switched on/off — removing them is deliberately not offered)
 - Notes for entries enforced by Group Policy or set to run only once, so a re-appearing entry doesn't surprise you
+- A **New** group at the top lists entries first seen in the last 14 days, so something that quietly added itself to startup is easy to spot
 
 </details>
 
 <div align="center">
-<img src="assets/screenshot_junk_files.png" alt="Junk Files" width="650"/>
+<img src="assets/screenshot_junk_files.webp" alt="Junk Files" width="650"/>
 <br/><sub>Junk Files — choose which locations are scanned; nothing is deleted until you confirm</sub>
 </div>
 
 <details>
 <summary><strong>🧹 Junk Files</strong> — click to expand</summary>
 
-- **19 categories**, including user and Windows temp files, Windows Update and Delivery Optimization cache, crash dumps and error reports, logs, browser cache, thumbnails, Prefetch, GPU shader cache (DirectX, NVIDIA, AMD, Intel), app caches (Discord, Slack, VS Code, Steam…), the Recycle Bin and old files in `%TEMP%`
-- **Off by default:** some categories stay unticked until you switch them on yourself, for example Prefetch, GPU shader cache, the Recycle Bin, stray temp files and old files in `%TEMP%`
+- **20 categories**, including user and Windows temp files, Windows Update and Delivery Optimization cache, crash dumps and error reports, logs, browser cache, thumbnails, Prefetch, GPU shader cache (DirectX, NVIDIA, AMD, Intel), app caches (Discord, Slack, VS Code, Steam…), developer tool caches (npm, pip, Yarn, NuGet, Go, Bun, uv), the Recycle Bin and old files in `%TEMP%`
+- **Off by default:** some categories stay unticked until you switch them on yourself, for example Prefetch, GPU shader cache, developer tool caches, the Recycle Bin, stray temp files and old files in `%TEMP%`
 - **Opt-in extras** with clear warnings: browser history and download lists (Chrome, Edge, Brave, Vivaldi, Opera), the previous Windows installation (`Windows.old`), and old system restore points (the newest is always kept). These are switched off again each time the app starts
 - **Select all** switch in the scan settings turns on every category that is on by default; categories that are off by default, including the opt-in extras, are never switched on by it. Switching it off clears every category
 - **Nothing is deleted automatically** — you scan, review and confirm
@@ -133,7 +139,7 @@ If you'd rather double-check the app yourself first, the full source code is rig
 </details>
 
 <div align="center">
-<img src="assets/screenshot_install_monitor.png" alt="Install Monitor" width="650"/>
+<img src="assets/screenshot_install_monitor.webp" alt="Install Monitor" width="650"/>
 <br/><sub>Install Monitor — everything an installer added to the registry and disk</sub>
 </div>
 
@@ -162,7 +168,7 @@ If you'd rather double-check the app yourself first, the full source code is rig
 <details>
 <summary><strong>🎨 Other features</strong> — click to expand</summary>
 
-- Light and dark themes, 6 accent colors (yellow, red, green, blue, orange, graphite), custom window with Mica or Acrylic backdrop and an optional glow on Windows 11
+- Light and dark themes, 6 accent colors (yellow, red, green, blue, orange, graphite), custom window with Mica or Acrylic backdrop and an adjustable glow behind every page
 - 8 languages: English, Polski, Français, Deutsch, Español, Русский, Italiano, Português — the app starts in your Windows language when it is supported
 - Built-in update checker (checks GitHub Releases on startup — can be switched off in **Options → Updates**)
 - Uninstall wizard for the app itself — choose whether to keep or delete its saved settings, history, monitor logs and registry backups
@@ -218,7 +224,7 @@ hots_uninstaller_launcher.pyw   # Single-instance guard + admin elevation + unin
 hots_uninstaller/
 ├── __main__.py             # Entry point — error log, splash screen, app startup
 ├── app.py                  # Main window — navigation, update check, portable-removal requests
-├── frameless.py            # Custom window shell — title bar, DWM shadow, Mica (Win11), page stack
+├── frameless.py            # Custom window shell — title bar, DWM shadow, Mica/Acrylic, glow, page stack
 ├── nav_rail.py             # Side navigation rail
 ├── core_uninstall.py       # Installed-program list, native uninstall, leftover scan and removal, registry backups, history
 ├── core_appx.py            # Microsoft Store (UWP) apps — listing and removal
@@ -238,8 +244,9 @@ hots_uninstaller/
 ├── resource_utils.py       # Base-path resolution (dev / frozen builds)
 ├── win_icon.py             # Window icon applied through the Win32 API
 ├── i18n.py                 # Multilingual string system (EN / PL / FR / DE / ES / RU / IT / PT)
-├── graphic/                # Logos, window icon, splash image, donate buttons
+├── graphic/                # Logos, window icon, splash image, donate buttons, Space Grotesk fonts
 └── dialogs/
+    ├── home_page.py            # Home — overview tiles
     ├── programs_page.py        # Installed programs list
     ├── appx_page.py            # Windows Apps
     ├── startup_page.py         # Startup manager
@@ -281,6 +288,7 @@ The interface language can be changed in **Options → Language** (a restart app
 
 - [PySide6](https://doc.qt.io/qtforpython-6/) (Qt for Python) — LGPLv3 / GPLv3
 - [certifi](https://github.com/certifi/python-certifi) — MPL 2.0
+- Font: [Space Grotesk](https://github.com/floriankarsten/space-grotesk) — SIL Open Font License 1.1 (license text in `hots_uninstaller/graphic/fonts/OFL.txt`)
 - Icons: [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) © Microsoft Corporation — MIT (license text kept in `hots_uninstaller/icons.py`)
 
 ---
@@ -319,7 +327,7 @@ If HOTS Uninstaller saves you time or you simply want to say thanks:
 No registration required. Any amount is appreciated.
 
 <div align="center">
-<img src="assets/screenshot_support.png" alt="In-app Support Page" width="500"/>
+<img src="assets/screenshot_support.webp" alt="In-app Support Page" width="500"/>
 </div>
 
 ---
