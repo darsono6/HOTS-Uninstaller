@@ -39,6 +39,7 @@ jobs:
             --include-data-files="hots_uninstaller/graphic/logoS.png=graphic/logoS.png" `
             --include-data-files="hots_uninstaller/graphic/paypal_donate_button.png=graphic/paypal_donate_button.png" `
             --include-data-files="hots_uninstaller/graphic/support_me_on_kofi_dark.png=graphic/support_me_on_kofi_dark.png" `
+            --include-data-dir="hots_uninstaller/graphic/fonts=graphic/fonts" `
             --include-package-data=certifi `
             --enable-plugin=pyside6 `
             hots_uninstaller_launcher.pyw
